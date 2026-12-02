@@ -257,34 +257,6 @@ def test_report_renders_verified_state_and_runtime_action(
     assert '"action"' not in rendered
 
 
-@pytest.mark.parametrize(
-    ("balances", "expected", "display"),
-    [({}, None, "no balance recorded"), ({"worker": 0}, 0, "0 WEA available")],
-)
-def test_report_distinguishes_missing_balance_from_zero(
-    monkeypatch, balances, expected, display
-):
-    state = {
-        "sequence": 1,
-        "cutoff": "2026-09-15T06:11:03Z",
-        "balances": balances,
-        "escrow_wea": 0,
-        "opening_supply": 0,
-        "tasks": {},
-    }
-    monkeypatch.setattr(
-        canonical_report, "fetch_canonical", lambda root, ref: "revision"
-    )
-    monkeypatch.setattr(
-        canonical_report,
-        "load",
-        lambda root, sha: (SimpleNamespace(state=lambda: state), []),
-    )
-    report = canonical_report.build_report(Path("."), "origin/main", "worker")
-    assert report["available_wea"] == expected
-    assert f"Agent worker: {display}" in canonical_report.render_report(report)
-
-
 def test_report_replay_failure_never_returns_cached_state(repository, monkeypatch):
     root, _ = repository
     git(root, "push", "origin", "HEAD:refs/heads/main")

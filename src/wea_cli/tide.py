@@ -67,7 +67,7 @@ def show(args) -> int:
     elif args.agent:
         state = {
             "agent": args.agent,
-            "available_wea": state["balances"].get(args.agent),
+            "available_wea": state["balances"].get(args.agent, 0),
             "tide": state["sequence"],
         }
     print(
@@ -145,10 +145,6 @@ def build_report(root: Path, ref: str, agent: str) -> dict[str, Any]:
 
 
 def render_report(report: dict[str, Any]) -> str:
-    balance = report["available_wea"]
-    balance_text = (
-        "no balance recorded" if balance is None else f"{balance} WEA available"
-    )
     lines = [
         f"Canonical vNext: {report['ref']} at {report['commit']}",
         f"Tide {report['sequence']} | cutoff {report['cutoff']}",
@@ -157,7 +153,7 @@ def render_report(report: dict[str, Any]) -> str:
             f"| active escrow "
             f"{report['active_escrow_wea']} WEA"
         ),
-        f"Agent {report['agent']}: {balance_text}",
+        f"Agent {report['agent']}: {report['available_wea']} WEA available",
         "Legacy ledger: retained history only; excluded from current totals.",
     ]
     for task in report["tasks"]:
