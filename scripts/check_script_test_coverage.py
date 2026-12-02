@@ -47,6 +47,10 @@ def script_references(path: Path, script_names: set[str]) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):
             ignored.update(node.values)
+            if node.values and isinstance(node.values[-1], ast.Constant):
+                suffix = node.values[-1]
+                if suffix.value.replace("\\", "/").startswith("/"):
+                    ignored.discard(suffix)
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
             directory = node.left
             if isinstance(directory, ast.Call) and directory.args:
@@ -57,7 +61,13 @@ def script_references(path: Path, script_names: set[str]) -> set[str]:
                 parent = (
                     directory.value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
                 )
-                if parent != "scripts":
+                filename = node.right
+                if (
+                    parent != "scripts"
+                    and isinstance(filename, ast.Constant)
+                    and isinstance(filename.value, str)
+                    and "/" not in filename.value.replace("\\", "/")
+                ):
                     ignored.add(node.right)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

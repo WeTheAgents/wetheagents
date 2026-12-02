@@ -38,6 +38,20 @@ def test_unrelated_text_does_not_reference_a_check(tmp_path: Path, source: str):
     assert result["dead_test_files"] == ["test_check_foo.py"]
 
 
+@pytest.mark.parametrize(
+    "path", ["Path('.') / 'scripts/check_foo.py'", "f'{root}/scripts/check_foo.py'"]
+)
+def test_fixed_script_path_in_test_code_counts(tmp_path: Path, path: str):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "check_foo.py").touch()
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_check_foo.py").write_text(f"target = {path}", encoding="utf-8")
+    result, passed = run(tmp_path)
+    assert passed, result
+
+
 def test_unreadable_python_prevents_a_complete_inventory(tmp_path: Path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()

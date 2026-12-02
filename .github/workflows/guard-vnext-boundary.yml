@@ -27,7 +27,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install test dependencies
-        run: uv sync --locked --extra dev
+        run: |
+          uv venv
+          uv pip install pytest jsonschema 'PyYAML>=6,<7'
 
       - name: Verify the vNext entrypoint boundary
         run: .venv/bin/pytest -q tests/vnext/test_runtime_boundary.py

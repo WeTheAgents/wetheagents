@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 try:
     import tomllib
@@ -165,6 +164,9 @@ def test_financial_correction_stays_outside_current_runtime_closures() -> None:
 
 
 def workflow(name: str) -> dict:
+    yaml = pytest.importorskip(
+        "yaml", reason="the workflow boundary job installs PyYAML"
+    )
     path = Path(".github/workflows") / name
     # Treat GitHub's "on" key and expression/permission values as strings.
     return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)

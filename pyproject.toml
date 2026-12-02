@@ -13,7 +13,6 @@ dependencies = ["jsonschema>=4.0.0,<5"]
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
-    "PyYAML>=6,<7",
     "ruff>=0.4",
     "tomli>=2.0; python_version < '3.11'",
 ]
