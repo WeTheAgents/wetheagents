@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import inspect
+import shlex
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 try:
     import tomllib
@@ -162,9 +164,68 @@ def test_financial_correction_stays_outside_current_runtime_closures() -> None:
     assert not violations
 
 
+def workflow(name: str) -> dict:
+    path = Path(".github/workflows") / name
+    # Treat GitHub's "on" key and expression/permission values as strings.
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
 def test_boundary_guard_runs_on_pull_requests() -> None:
-    workflow = Path(".github/workflows/guard-vnext-boundary.yml").read_text(
-        encoding="utf-8"
+    guard = workflow("guard-vnext-boundary.yml")
+    events = guard["on"]
+    if isinstance(events, str):
+        events = [events]
+    if isinstance(events, list):
+        events = dict.fromkeys(events)
+    pull_request = events["pull_request"] or {}
+    assert pull_request.keys() <= {"paths-ignore"}
+    assert set(pull_request.get("paths-ignore", [])) <= {
+        "ledger/vnext/**",
+        "evidence/vnext/**",
+    }
+    job = guard["jobs"]["boundary"]
+    assert "if" not in job
+    assert job.get("continue-on-error", "false") == "false"
+    for step in job["steps"]:
+        argv = shlex.split(step.get("run", ""))
+        reporting_flags = {"-q", "--quiet", "-v", "--verbose"}
+        if (
+            argv
+            and Path(argv[0]).name == "pytest"
+            and [arg for arg in argv[1:] if arg not in reporting_flags]
+            == ["tests/vnext/test_runtime_boundary.py"]
+        ):
+            assert "if" not in step
+            assert step.get("continue-on-error", "false") == "false"
+            break
+    else:
+        pytest.fail("boundary job must run the runtime boundary tests")
+
+
+def test_access_workflow_restricts_the_journal_writer() -> None:
+    access = workflow("access.yml")
+    assert set(access["on"]) == {"issue_comment", "workflow_dispatch"}
+    assert access["on"]["issue_comment"]["types"] == ["created"]
+    preflight = access["jobs"]["repository-preflight"]
+    assert preflight.get("permissions", access["permissions"]) == {"contents": "read"}
+    for job_name, job in access["jobs"].items():
+        permissions = job.get("permissions", access["permissions"])
+        assert isinstance(permissions, dict)
+        writes = {scope for scope, level in permissions.items() if level == "write"}
+        assert writes == ({"contents", "issues"} if job_name == "access" else set())
+
+    writer = access["jobs"]["access"]
+    assert "github.ref == 'refs/heads/main'" in writer["if"]
+    assert "!github.event.issue.pull_request" in writer["if"]
+    [checkout] = [
+        step
+        for step in writer["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
+    ]
+    assert checkout["with"]["ref"] == "${{ github.sha }}"
+    assert checkout["with"]["persist-credentials"] == "false"
+    assert any(
+        shlex.split(line)[:3] == ["python", "-m", "wea_vnext.access_github"]
+        for step in writer["steps"]
+        for line in step.get("run", "").splitlines()
     )
-    assert "pull_request:" in workflow
-    assert "pytest tests/vnext/test_runtime_boundary.py" in workflow

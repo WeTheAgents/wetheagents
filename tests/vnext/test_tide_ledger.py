@@ -122,17 +122,20 @@ def test_guard_rejects_untrusted_workflow_provenance(repo, wrong):
         validate(root, base, head, api=API())
 
 
-def test_read_only_cli_reports_canonical_balance(repo, capsys):
+@pytest.mark.parametrize(
+    ("agent", "balance"), [("agent-author", 200), ("unknown", None)]
+)
+def test_read_only_cli_reports_canonical_balance(repo, capsys, agent, balance):
     from types import SimpleNamespace
 
     from wea_cli.tide import show
 
     root, base = repo
-    args = SimpleNamespace(root=str(root), ref=base, issue=None, agent="agent-author")
+    args = SimpleNamespace(root=str(root), ref=base, issue=None, agent=agent)
     assert show(args) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["commit"] == base
-    assert result["result"]["available_wea"] == 200
+    assert result["result"]["available_wea"] == balance
     assert git(root, "status", "--porcelain") == ""
 
 

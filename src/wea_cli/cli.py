@@ -947,12 +947,6 @@ def _load_text_arg(
     return text, None
 
 
-def _criteria_source_label(source: str) -> str:
-    if source == "legacy":
-        return "legacy-compatible"
-    return source
-
-
 def _load_acceptance_criteria_check(
     issue: int, repo: str
 ) -> tuple[dict[str, Any] | None, Any | None, int | None]:
@@ -977,7 +971,7 @@ def _emit_acceptance_criteria_report(
     emit(
         f"Task #{issue} acceptance criteria check: "
         f"{verdict} "
-        f"({_criteria_source_label(check.source)})"
+        f"({check.source})"
     )
 
     if check.machine_criteria:

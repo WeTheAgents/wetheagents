@@ -716,16 +716,6 @@ def test_cli_transport_failure_is_unavailable(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["status"] == "unavailable"
 
 
-def test_workflow_has_only_reviewed_main_and_no_financial_permissions():
-    text = Path(g.WORKFLOW).read_text()
-    assert "github.ref == 'refs/heads/main'" in text
-    assert "!github.event.issue.pull_request" in text
-    assert "ref: ${{ github.sha }}" in text
-    assert "persist-credentials: false" in text
-    assert "schedule:" not in text and "pull-requests: write" not in text
-    assert "python -m wea_vnext.access_github" in text
-
-
 def test_edited_request_remains_visible_as_rejected(api, genesis, identities):
     src = declaration(genesis)
     src["edit_history"] = [{"id": "edited-before-capture"}]

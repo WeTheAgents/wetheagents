@@ -76,7 +76,10 @@ authority. Configure `origin` as the canonical repository.
 Fetch, ref or replay failure returns nonzero with no stale report fallback.
 
 The human view shows Tide sequence/cutoff, balances, active escrow, task stages,
-and runtime-derived next actions for the selected agent. `--json` returns schema
+and runtime-derived next actions for the selected agent. The JSON report and
+`wea tide --agent` return `null` for `available_wea` when the agent has no balance
+entry at the selected commit. A recorded zero is returned as `0`.
+`--json` returns schema
 `wea-report-1` with the same facts, individual balances, stage evidence and
 settlements. Legacy data is explicitly labelled as retained history and is not
 added to current totals. The report describes the latest canonical Tide cutoff;

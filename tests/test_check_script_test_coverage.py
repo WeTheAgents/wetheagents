@@ -12,7 +12,6 @@ from uuid import uuid4
 import pytest
 
 from scripts.check_script_test_coverage import (
-    build_script_pattern,
     discover_check_scripts,
     discover_check_test_files,
     discover_test_files,
@@ -71,21 +70,6 @@ def test_discover_helpers_return_sorted_files(sandbox_root: Path) -> None:
     assert [path.name for path in discover_check_test_files(repo)] == [
         "test_check_beta.py",
     ]
-
-
-def test_build_script_pattern_matches_stem_and_filename() -> None:
-    pattern = build_script_pattern("check_alpha")
-
-    assert pattern.search("from scripts.check_alpha import run")
-    assert pattern.search('script = "check_alpha.py"')
-
-
-def test_build_script_pattern_is_boundary_aware() -> None:
-    pattern = build_script_pattern("check_alpha")
-
-    assert pattern.search("check_alpha") is not None
-    assert pattern.search("check_alpha_extra") is None
-    assert pattern.search("precheck_alpha") is None
 
 
 def test_run_passes_when_all_scripts_are_referenced(sandbox_root: Path) -> None:
