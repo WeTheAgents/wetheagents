@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
+from html.parser import HTMLParser
 
 _CHECKBOX_RE = re.compile(r"^([ \t]*)-[ \t]*\[[ xX]?\][ \t]*(.*)$")
 _STRUCTURED_CRITERION_RE = re.compile(
     r"^(MUST\s+NOT|MUST[-_]NOT|MUST)\s*:\s*(.*)$", re.IGNORECASE | re.DOTALL
 )
 _MANUAL_PREFIX_RE = re.compile(r"^manual\s*:\s*(.*)$", re.IGNORECASE | re.DOTALL)
-_CRITERION_PADDING = re.compile(r"^(?:\s+|&nbsp;|<br\s*/?>|<!--.*?-->)+", re.IGNORECASE)
 _SECTION_RE = re.compile(r"(?ms)^##+\s*(.+?)\s*$\n+(.*?)(?=^##+\s|\Z)")
 
 
@@ -89,13 +89,36 @@ def parse_section(body: str, aliases: list[str]) -> str | None:
     return None
 
 
+class _CriterionContent(HTMLParser):
+    """Read visible text for classification while retaining the author's source."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
 def _build_criterion(requirement: str, raw_text: str) -> AcceptanceCriterion:
     text = raw_text.strip()
-    manual_match = _MANUAL_PREFIX_RE.match(_CRITERION_PADDING.sub("", text))
+    visible = text
+    if "<" in text or "&" in text:
+        parser = _CriterionContent()
+        try:
+            parser.feed(text)
+            parser.close()
+        except AssertionError:
+            # HTMLParser rejects unknown marked sections in literal task examples.
+            pass
+        else:
+            visible = "".join(parser.parts).strip()
+    manual_match = _MANUAL_PREFIX_RE.match(visible)
     is_manual = manual_match is not None
-    if manual_match:
-        text = manual_match.group(1).strip()
-    if not _CRITERION_PADDING.sub("", text).strip():
+    raw_prefix = _MANUAL_PREFIX_RE.match(text)
+    if raw_prefix:
+        text = raw_prefix.group(1).strip()
+    if not (manual_match.group(1).strip() if manual_match else visible):
         text = ""
     return AcceptanceCriterion(
         requirement=requirement,

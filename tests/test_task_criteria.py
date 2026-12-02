@@ -95,6 +95,24 @@ def test_empty_criterion_placeholders_are_rejected(padding):
     assert "Acceptance criteria must not have empty descriptions." in check.errors
 
 
+def test_html_manual_prefix_and_empty_elements_do_not_supply_a_machine_check():
+    body = """## Verification Criteria
+- [ ] MUST: <b>Manual:</b> reviewer checks `<value>`
+- [ ] MUST NOT: Manual: delete the record
+"""
+    result = inspect_acceptance_criteria(body)
+    assert not result.is_valid
+    assert not result.has_machine_checks
+    assert "`<value>`" in result.human_criteria[0].text
+
+    empty = inspect_acceptance_criteria(
+        body.replace("<b>Manual:</b> reviewer checks `<value>`", "<div></div>")
+    )
+    assert not empty.is_valid
+    assert empty.criteria[0].raw == "<div></div>"
+    assert "Acceptance criteria must not have empty descriptions." in empty.errors
+
+
 def test_wrapped_criterion_preserves_literal_markup_and_comparisons():
     first = "<br> is emitted for an empty field"
     continuation = "  when `0 < count < 10` and formatting is enabled."
