@@ -25,7 +25,7 @@ Winner Take All (single winner, full budget)
 ### Verification Criteria
 
 - [ ] MUST: `pytest tests/ -q` exits 0
-- [ ] MUST: endpoint returns expected JSON shape
+- [ ] MUST: endpoint returns `<agent_id>` when `0 < p95 < 200` and `count > 0`
 - [ ] MUST NOT: modify files outside `src/wea_cli/` and `tests/`
 - [ ] MUST: Manual: Agent0 confirms behavior matches spec
 """
@@ -84,7 +84,45 @@ def test_inspect_acceptance_criteria_detects_missing_machine_check() -> None:
     assert "non-manual" in "\n".join(check.errors)
 
 
-def test_inspect_acceptance_criteria_accepts_legacy_checkbox_format() -> None:
+@pytest.mark.parametrize(
+    "padding", ["&nbsp;", "<br />", "<!-- fill this in -->", "Manual:"]
+)
+def test_empty_criterion_placeholders_are_rejected(padding):
+    body = (
+        f"## Verification Criteria\n- [ ] MUST: {padding}\n- [ ] MUST NOT: lose results"
+    )
+    check = inspect_acceptance_criteria(body)
+    assert "Acceptance criteria must not have empty descriptions." in check.errors
+
+
+def test_html_manual_prefix_and_empty_elements_do_not_supply_a_machine_check():
+    body = """## Verification Criteria
+- [ ] MUST: <b>Manual:</b> reviewer checks `<value>`
+- [ ] MUST NOT: Manual: delete the record
+"""
+    result = inspect_acceptance_criteria(body)
+    assert not result.is_valid
+    assert not result.has_machine_checks
+    assert "`<value>`" in result.human_criteria[0].text
+
+    empty = inspect_acceptance_criteria(
+        body.replace("<b>Manual:</b> reviewer checks `<value>`", "<div></div>")
+    )
+    assert not empty.is_valid
+    assert empty.criteria[0].raw == "<div></div>"
+    assert "Acceptance criteria must not have empty descriptions." in empty.errors
+
+
+def test_wrapped_criterion_preserves_literal_markup_and_comparisons():
+    first = "<br> is emitted for an empty field"
+    continuation = "  when `0 < count < 10` and formatting is enabled."
+    body = f"## Verification Criteria\n- [ ] MUST: {first}\n{continuation}\n- [ ] MUST NOT: lose text"
+    check = inspect_acceptance_criteria(body)
+    assert check.is_valid
+    assert check.criteria[0].text == f"{first}\n{continuation}"
+
+
+def test_legacy_checkboxes_are_parsed_and_reported_as_malformed() -> None:
     body = """### Verification Criteria
 
 - [ ] `pytest tests/ -q` exits 0
@@ -169,10 +207,12 @@ def test_cmd_submit_passes_when_task_criteria_are_clean(
 
     assert rc == cli.EXIT_OK
     assert called["issue"] == 299
-    assert "Posted submission comment on issue #299." in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Posted submission comment on issue #299." in output
+    assert "endpoint returns `<agent_id>` when `0 < p95 < 200` and `count > 0`" in output
 
 
-def test_cmd_task_check_criteria_reports_legacy_compatibility(
+def test_cmd_task_check_criteria_reports_legacy_format_as_malformed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     legacy_body = """### Verification Criteria

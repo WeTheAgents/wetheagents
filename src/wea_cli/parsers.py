@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
+from html.parser import HTMLParser
 
-_CHECKBOX_RE = re.compile(r"^\s*-\s*\[[ xX]?\]\s*(.+?)\s*$", re.MULTILINE)
-_STRUCTURED_CRITERION_RE = re.compile(r"^(MUST\s+NOT|MUST[-_]NOT|MUST)\s*:\s*(.*)$", re.IGNORECASE)
-_MANUAL_PREFIX_RE = re.compile(r"^manual\s*:\s*(.+)$", re.IGNORECASE)
+_CHECKBOX_RE = re.compile(r"^([ \t]*)-[ \t]*\[[ xX]?\][ \t]*(.*)$")
+_STRUCTURED_CRITERION_RE = re.compile(
+    r"^(MUST\s+NOT|MUST[-_]NOT|MUST)\s*:\s*(.*)$", re.IGNORECASE | re.DOTALL
+)
+_MANUAL_PREFIX_RE = re.compile(r"^manual\s*:\s*(.*)$", re.IGNORECASE | re.DOTALL)
 _SECTION_RE = re.compile(r"(?ms)^##+\s*(.+?)\s*$\n+(.*?)(?=^##+\s|\Z)")
 
 
@@ -86,13 +89,37 @@ def parse_section(body: str, aliases: list[str]) -> str | None:
     return None
 
 
+class _CriterionContent(HTMLParser):
+    """Read visible text for classification while retaining the author's source."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
 def _build_criterion(requirement: str, raw_text: str) -> AcceptanceCriterion:
-    text = raw_text.replace("&nbsp;", "").strip()
-    text = re.sub(r"<[^>]+>", "", text).strip()
-    manual_match = _MANUAL_PREFIX_RE.match(text)
+    text = raw_text.strip()
+    visible = text
+    if "<" in text or "&" in text:
+        parser = _CriterionContent()
+        try:
+            parser.feed(text)
+            parser.close()
+        except AssertionError:
+            # HTMLParser rejects unknown marked sections in literal task examples.
+            pass
+        else:
+            visible = "".join(parser.parts).strip()
+    manual_match = _MANUAL_PREFIX_RE.match(visible)
     is_manual = manual_match is not None
-    if manual_match:
-        text = manual_match.group(1).strip()
+    raw_prefix = _MANUAL_PREFIX_RE.match(text)
+    if raw_prefix:
+        text = raw_prefix.group(1).strip()
+    if not (manual_match.group(1).strip() if manual_match else visible):
+        text = ""
     return AcceptanceCriterion(
         requirement=requirement,
         text=text,
@@ -117,7 +144,21 @@ def inspect_acceptance_criteria(body: str) -> AcceptanceCriteriaCheck:
             errors=("No acceptance criteria section found.",),
         )
 
-    items = tuple(match.group(1).strip() for match in _CHECKBOX_RE.finditer(section) if match.group(1).strip())
+    items: list[list[str]] = []
+    current: list[str] = []
+    indent = 0
+    for line in section.splitlines():
+        checkbox = _CHECKBOX_RE.match(line)
+        if checkbox:
+            current = [checkbox.group(2)]
+            items.append(current)
+            indent = len(checkbox.group(1).expandtabs(4))
+        elif current and (
+            not line.strip() or line.expandtabs(4)[: indent + 1].isspace()
+        ):
+            current.append(line)
+        else:
+            current = []
     if not items:
         return AcceptanceCriteriaCheck(
             source="malformed",
@@ -127,7 +168,8 @@ def inspect_acceptance_criteria(body: str) -> AcceptanceCriteriaCheck:
 
     parsed_items: list[AcceptanceCriterion] = []
     structured_flags: list[bool] = []
-    for item in items:
+    for lines in items:
+        item = "\n".join(lines).strip()
         match = _STRUCTURED_CRITERION_RE.match(item)
         structured_flags.append(match is not None)
         if match:

@@ -1,32 +1,18 @@
 #!/usr/bin/env python3
-"""Verify every scripts/check_*.py file is covered by at least one test.
+"""Inventory check scripts referenced by top-level test files.
 
-Coverage means a ``tests/test_*.py`` file imports or otherwise references the
-script stem, such as ``check_invariant`` or ``check_invariant.py``.
-
-Dead test files are limited to ``tests/test_check_*.py`` files whose contents do
-not reference any current ``scripts/check_*.py`` script. This keeps unrelated
-test modules out of the result while still catching stale check-test files.
+A reference is a Python import or a script filename used in code. The legacy
+JSON fields uncovered_scripts and dead_test_files list missing references.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Any
-
-_WORD_CHAR = r"[A-Za-z0-9_]"
-
-
-def _read_text(path: Path) -> str:
-    """Return file text, or an empty string if the file is unreadable."""
-    try:
-        return path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
-        return ""
 
 
 def discover_check_scripts(root: Path) -> list[Path]:
@@ -53,11 +39,56 @@ def discover_check_test_files(root: Path) -> list[Path]:
     return sorted(tests_dir.glob("test_check_*.py"))
 
 
-def build_script_pattern(script_stem: str) -> re.Pattern[str]:
-    """Match a script stem as a standalone token, with optional .py suffix."""
-    return re.compile(
-        rf"(?<!{_WORD_CHAR}){re.escape(script_stem)}(?:\.py)?(?!{_WORD_CHAR})"
-    )
+def script_references(path: Path, script_names: set[str]) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+    references = set()
+    # Standalone strings include docstrings and never invoke or locate a script.
+    ignored = {node.value for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            ignored.update(node.values)
+            if node.values and isinstance(node.values[-1], ast.Constant):
+                suffix = node.values[-1]
+                if suffix.value.replace("\\", "/").startswith("/"):
+                    ignored.discard(suffix)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            directory = node.left
+            if isinstance(directory, ast.Call) and directory.args:
+                directory = directory.args[-1]
+            elif isinstance(directory, ast.BinOp) and isinstance(directory.op, ast.Div):
+                directory = directory.right
+            if isinstance(directory, ast.Constant) and isinstance(directory.value, str):
+                parent = (
+                    directory.value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+                )
+                filename = node.right
+                if (
+                    parent != "scripts"
+                    and isinstance(filename, ast.Constant)
+                    and isinstance(filename.value, str)
+                    and "/" not in filename.value.replace("\\", "/")
+                ):
+                    ignored.add(node.right)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                references.add(alias.name.removeprefix("scripts.") + ".py")
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            if node.module == "scripts":
+                references.update(alias.name + ".py" for alias in node.names)
+            elif node.module:
+                references.add(node.module.removeprefix("scripts.") + ".py")
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node not in ignored
+        ):
+            name = node.value.replace("\\", "/")
+            if "/" not in name:
+                references.add(name)
+            elif name.rsplit("/", 2)[-2] == "scripts":
+                references.add(name.rsplit("/", 1)[1])
+    return references & script_names
 
 
 def _summary(
@@ -73,8 +104,8 @@ def _summary(
 
     if not uncovered_scripts and not dead_test_files:
         return (
-            f"all {script_count} check scripts are covered by "
-            f"{test_count} tests/test_*.py files; no dead test files"
+            f"all {script_count} check scripts have references in test code "
+            f"({test_count} test files scanned)"
         )
 
     parts = [
@@ -86,13 +117,13 @@ def _summary(
         count = len(uncovered_scripts)
         noun = "script" if count == 1 else "scripts"
         names = ", ".join(uncovered_scripts)
-        parts.append(f"{count} uncovered {noun}: {names}")
+        parts.append(f"{count} unreferenced {noun}: {names}")
 
     if dead_test_files:
         count = len(dead_test_files)
         noun = "file" if count == 1 else "files"
         names = ", ".join(dead_test_files)
-        parts.append(f"{count} dead test {noun}: {names}")
+        parts.append(f"{count} check-test {noun} with no script references: {names}")
 
     return "; ".join(parts)
 
@@ -117,28 +148,20 @@ def run(root: Path) -> tuple[dict[str, Any], bool]:
         }
         return result, True
 
-    test_texts = {path: _read_text(path) for path in test_files}
-    script_patterns = {
-        script.name: build_script_pattern(script.stem)
-        for script in check_scripts
-    }
-
-    uncovered_scripts = sorted(
-        script_name
-        for script_name, pattern in script_patterns.items()
-        if not any(pattern.search(text) for text in test_texts.values())
-    )
-
+    script_names = {path.name for path in check_scripts}
+    by_test = {}
+    invalid_test_files = []
+    for path in test_files:
+        try:
+            by_test[path] = script_references(path, script_names)
+        except (OSError, UnicodeError, SyntaxError):
+            invalid_test_files.append(path.name)
+    uncovered_scripts = sorted(script_names.difference(*by_test.values()))
     dead_test_files = sorted(
-        test_path.name
-        for test_path in check_test_files
-        if not any(
-            pattern.search(test_texts.get(test_path, ""))
-            for pattern in script_patterns.values()
-        )
+        path.name for path in check_test_files if path in by_test and not by_test[path]
     )
 
-    passed = not uncovered_scripts and not dead_test_files
+    passed = not (uncovered_scripts or dead_test_files or invalid_test_files)
     result = {
         "status": "PASS" if passed else "FAIL",
         "uncovered_scripts": uncovered_scripts,
@@ -150,6 +173,11 @@ def run(root: Path) -> tuple[dict[str, Any], bool]:
             dead_test_files=dead_test_files,
         ),
     }
+    if invalid_test_files:
+        result["invalid_test_files"] = invalid_test_files
+        result["summary"] = "Could not inspect test files: " + ", ".join(
+            invalid_test_files
+        )
     return result, passed
 
 
